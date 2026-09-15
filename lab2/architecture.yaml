@@ -1,0 +1,355 @@
+system: university-learning-platform
+version: "baseline architecture v1.0"
+description: "Університетська навчальна платформа для курсів, матеріалів, завдань, здачі робіт, оцінок і повідомлень."
+
+services:
+  - name: user-service
+    responsibility: "Користувачі, ролі, профілі та початковий superadmin."
+    database: user-db
+    owns_data:
+      - User
+      - Role
+      - Profile
+    exposes:
+      - method: GET
+        path: /users/{id}
+        description: "Отримання користувача за ідентифікатором."
+      - method: POST
+        path: /admins/bootstrap
+        description: "Створення першого адміністратора системи."
+    depends_on: []
+    publishes:
+      - UserUpdated
+    subscribes: []
+
+  - name: course-service
+    responsibility: "Курси, викладачі курсу та студенти курсу."
+    database: course-db
+    owns_data:
+      - Course
+      - CourseEnrollment
+    exposes:
+      - method: GET
+        path: /courses/{id}
+        description: "Отримання курсу за ідентифікатором."
+      - method: POST
+        path: /courses/{id}/members
+        description: "Додавання студента або викладача до курсу."
+    depends_on:
+      - service: user-service
+        type: REST
+        reason: "Перевірка користувачів і ролей."
+    publishes:
+      - CourseUpdated
+      - CourseEnrollmentChanged
+    subscribes: []
+
+  - name: content-service
+    responsibility: "Текстові навчальні матеріали та структура матеріалів курсу."
+    database: content-db
+    owns_data:
+      - Material
+      - MaterialSection
+      - MaterialFileRef
+    exposes:
+      - method: POST
+        path: /courses/{courseId}/materials
+        description: "Створення навчального матеріалу."
+      - method: GET
+        path: /courses/{courseId}/materials
+        description: "Отримання матеріалів курсу."
+    depends_on:
+      - service: file-service
+        type: REST
+        reason: "Завантаження або отримання файлів матеріалів."
+    publishes:
+      - MaterialPublished
+    subscribes: []
+
+  - name: file-service
+    responsibility: "Метадані файлів і доступ до файлового сховища."
+    database: file-db
+    owns_data:
+      - FileMetadata
+      - FileAccessPolicy
+    exposes:
+      - method: POST
+        path: /files
+        description: "Завантаження файлу."
+      - method: GET
+        path: /files/{fileId}
+        description: "Отримання метаданих або посилання на файл."
+    depends_on:
+      - service: object-storage
+        type: Storage
+        reason: "Фізичне зберігання великих файлів."
+    publishes: []
+    subscribes: []
+
+  - name: assignment-service
+    responsibility: "Завдання, здані роботи, час здачі та майбутня логіка дедлайнів."
+    database: assignment-db
+    owns_data:
+      - Assignment
+      - Submission
+      - Submission.submittedAt
+    exposes:
+      - method: POST
+        path: /courses/{courseId}/assignments
+        description: "Створення завдання."
+      - method: PATCH
+        path: /assignments/{assignmentId}
+        description: "Редагування завдання."
+      - method: POST
+        path: /assignments/{assignmentId}/submissions
+        description: "Здача студентської роботи."
+      - method: GET
+        path: /submissions/{submissionId}
+        description: "Отримання зданої роботи для перегляду або оцінювання."
+    depends_on:
+      - service: file-service
+        type: REST
+        reason: "Збереження файлів зданих робіт."
+      - service: course-read-model
+        type: Data
+        reason: "Локальна перевірка доступу студента до курсу."
+    publishes:
+      - AssignmentCreated
+      - WorkSubmitted
+      - AssignmentDeadlineSet
+      - AssignmentDeadlineApproaching
+    subscribes: []
+
+  - name: grade-service
+    responsibility: "Оцінки, коментарі викладача та експорт результатів."
+    database: grade-db
+    owns_data:
+      - Grade
+      - TeacherComment
+      - GradeExport
+    exposes:
+      - method: POST
+        path: /submissions/{submissionId}/grade
+        description: "Виставлення оцінки за здану роботу."
+      - method: GET
+        path: /courses/{courseId}/grades
+        description: "Отримання оцінок курсу."
+      - method: POST
+        path: /courses/{courseId}/grades/export
+        description: "Експорт оцінок у CSV або XLSX."
+    depends_on:
+      - service: assignment-service
+        type: REST
+        reason: "Отримання зданої роботи для оцінювання."
+      - service: file-service
+        type: REST
+        reason: "Збереження файлу експорту оцінок."
+    publishes:
+      - GradePublished
+    subscribes:
+      - WorkSubmitted
+
+  - name: notification-service
+    responsibility: "Створення та відображення повідомлень користувачам."
+    database: notification-db
+    owns_data:
+      - Notification
+      - NotificationDeliveryStatus
+    exposes:
+      - method: GET
+        path: /users/{userId}/notifications
+        description: "Отримання повідомлень користувача."
+    depends_on:
+      - service: event-broker
+        type: Event
+        reason: "Отримання подій від сервісів предметної області."
+    publishes: []
+    subscribes:
+      - CourseUpdated
+      - MaterialPublished
+      - AssignmentCreated
+      - WorkSubmitted
+      - GradePublished
+      - AssignmentDeadlineApproaching
+
+infrastructure:
+  - name: api-gateway
+    type: Gateway
+    description: "Єдина точка входу для web UI."
+  - name: event-broker
+    type: Message Broker
+    description: "Передає асинхронні події між сервісами."
+  - name: object-storage
+    type: Storage
+    description: "Окреме сховище або фізичний диск для великих файлів."
+  - name: course-read-model
+    type: Read Model
+    owner: assignment-service
+    source_events:
+      - CourseEnrollmentChanged
+    description: "Локальна копія мінімальних даних курсу для перевірки доступу."
+
+databases:
+  - name: user-db
+    owner: user-service
+  - name: course-db
+    owner: course-service
+  - name: content-db
+    owner: content-service
+  - name: file-db
+    owner: file-service
+  - name: assignment-db
+    owner: assignment-service
+  - name: grade-db
+    owner: grade-service
+  - name: notification-db
+    owner: notification-service
+
+events:
+  - name: UserUpdated
+    version: "1.0"
+    producer: user-service
+    transport: event-broker
+    consumers:
+      - notification-service
+    payload_fields:
+      - eventId
+      - userId
+      - role
+      - occurredAt
+
+  - name: CourseEnrollmentChanged
+    version: "1.0"
+    producer: course-service
+    transport: event-broker
+    consumers:
+      - course-read-model
+      - notification-service
+    payload_fields:
+      - eventId
+      - courseId
+      - userId
+      - role
+      - action
+      - occurredAt
+
+  - name: MaterialPublished
+    version: "1.0"
+    producer: content-service
+    transport: event-broker
+    consumers:
+      - notification-service
+    payload_fields:
+      - eventId
+      - materialId
+      - courseId
+      - title
+      - occurredAt
+
+  - name: AssignmentCreated
+    version: "1.0"
+    producer: assignment-service
+    transport: event-broker
+    consumers:
+      - notification-service
+    payload_fields:
+      - eventId
+      - assignmentId
+      - courseId
+      - teacherId
+      - title
+      - occurredAt
+
+  - name: WorkSubmitted
+    version: "1.0"
+    producer: assignment-service
+    transport: event-broker
+    consumers:
+      - notification-service
+      - grade-service
+    payload_fields:
+      - eventId
+      - submissionId
+      - assignmentId
+      - courseId
+      - studentId
+      - submittedAt
+      - occurredAt
+
+  - name: GradePublished
+    version: "1.0"
+    producer: grade-service
+    transport: event-broker
+    consumers:
+      - notification-service
+    payload_fields:
+      - eventId
+      - gradeId
+      - submissionId
+      - assignmentId
+      - studentId
+      - score
+      - gradedAt
+
+  - name: AssignmentDeadlineSet
+    version: "1.0"
+    producer: assignment-service
+    transport: event-broker
+    consumers:
+      - notification-service
+    payload_fields:
+      - eventId
+      - assignmentId
+      - courseId
+      - deadlineAt
+      - occurredAt
+
+  - name: AssignmentDeadlineApproaching
+    version: "1.0"
+    producer: assignment-service
+    transport: event-broker
+    consumers:
+      - notification-service
+    payload_fields:
+      - eventId
+      - assignmentId
+      - courseId
+      - deadlineAt
+      - recipientIds
+      - occurredAt
+
+external_systems:
+  - name: payment-provider
+    used: false
+    reason: "Оплата курсів не входить у систему."
+  - name: plagiarism-checker
+    used: false
+    reason: "Перевірка на плагіат не входить у систему."
+  - name: certificate-provider
+    used: false
+    reason: "Сертифікати не входять у систему."
+
+selected_change:
+  name: "Додати дедлайни до завдань"
+  description: "Викладач задає дату і час завершення прийому роботи, студент бачить дедлайн, система визначає факт прострочення."
+  affected_services:
+    - assignment-service
+    - notification-service
+    - grade-service
+    - course-service
+  affected_contracts:
+    - POST /courses/{courseId}/assignments
+    - PATCH /assignments/{assignmentId}
+    - POST /assignments/{assignmentId}/submissions
+    - GET /submissions/{submissionId}
+    - AssignmentCreated
+    - WorkSubmitted
+    - AssignmentDeadlineSet
+    - AssignmentDeadlineApproaching
+  possible_data_changes:
+    - Assignment.deadlineAt
+    - Submission.isLate
+  risks:
+    - "Потрібно однаково трактувати час і часові зони."
+    - "Не можна дублювати логіку прострочення в кількох сервісах."
+    - "Consumers подій мають коректно обробляти повторну доставку."
