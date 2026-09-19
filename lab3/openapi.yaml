@@ -1,0 +1,365 @@
+openapi: 3.1.0
+info:
+  title: Assignment Service API
+  version: 1.0.0
+  description: API для створення завдань, редагування дедлайнів і здачі студентських робіт.
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+tags:
+  - name: Assignments
+    description: Операції із завданнями
+  - name: Submissions
+    description: Операції зі зданими роботами
+
+paths:
+  /courses/{courseId}/assignments:
+    post:
+      tags:
+        - Assignments
+      summary: Create assignment
+      description: Створює завдання для курсу. Після зміни може приймати необов'язкове поле deadlineAt.
+      operationId: createAssignment
+      parameters:
+        - name: courseId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: course-101
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAssignmentRequest'
+            examples:
+              withDeadline:
+                value:
+                  teacherId: teacher-1
+                  title: Лабораторна робота 3
+                  description: Описати API та сценарії взаємодії.
+                  fileIds:
+                    - file-11
+                  deadlineAt: '2026-10-01T20:00:00Z'
+      responses:
+        '201':
+          description: Assignment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentResponse'
+              examples:
+                created:
+                  value:
+                    assignmentId: assignment-123
+                    courseId: course-101
+                    title: Лабораторна робота 3
+                    description: Описати API та сценарії взаємодії.
+                    fileIds:
+                      - file-11
+                    deadlineAt: '2026-10-01T20:00:00Z'
+                    status: PUBLISHED
+                    createdAt: '2026-09-19T12:00:00Z'
+        '400':
+          description: Invalid request or invalid deadline
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidDeadline:
+                  value:
+                    code: INVALID_DEADLINE
+                    message: deadlineAt must be a valid future datetime
+        '403':
+          description: Teacher has no access to this course
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Course not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /assignments/{assignmentId}:
+    patch:
+      tags:
+        - Assignments
+      summary: Update assignment
+      description: Оновлює завдання. Після зміни може оновлювати deadlineAt.
+      operationId: updateAssignment
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: assignment-123
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAssignmentRequest'
+            examples:
+              updateDeadline:
+                value:
+                  deadlineAt: '2026-10-03T20:00:00Z'
+      responses:
+        '200':
+          description: Assignment updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentResponse'
+        '400':
+          description: Invalid request or invalid deadline
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Teacher cannot edit this assignment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Assignment not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Deadline update conflicts with existing submissions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                deadlineConflict:
+                  value:
+                    code: DEADLINE_UPDATE_CONFLICT
+                    message: Cannot move deadline after submissions already exist
+
+  /assignments/{assignmentId}/submissions:
+    post:
+      tags:
+        - Submissions
+      summary: Submit work
+      description: Створює здану роботу студента. Після зміни відповідь містить isLate.
+      operationId: submitWork
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: assignment-123
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSubmissionRequest'
+            examples:
+              basic:
+                value:
+                  studentId: student-7
+                  textAnswer: Виконана робота прикріплена у файлі.
+                  fileIds:
+                    - file-95
+      responses:
+        '201':
+          description: Submission created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResponse'
+              examples:
+                submitted:
+                  value:
+                    submissionId: submission-456
+                    assignmentId: assignment-123
+                    studentId: student-7
+                    submittedAt: '2026-10-01T19:30:00Z'
+                    deadlineAt: '2026-10-01T20:00:00Z'
+                    isLate: false
+                    status: SUBMITTED
+        '400':
+          description: Invalid submission request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Student has no access to this assignment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Assignment not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Submission conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    CreateAssignmentRequest:
+      type: object
+      required:
+        - teacherId
+        - title
+        - description
+      properties:
+        teacherId:
+          type: string
+          example: teacher-1
+        title:
+          type: string
+          example: Лабораторна робота 3
+        description:
+          type: string
+          example: Описати API та сценарії взаємодії.
+        fileIds:
+          type: array
+          items:
+            type: string
+          example:
+            - file-11
+        deadlineAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: Необов'язкове поле, додане зміною з дедлайнами.
+          example: '2026-10-01T20:00:00Z'
+
+    UpdateAssignmentRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        fileIds:
+          type: array
+          items:
+            type: string
+        deadlineAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: Новий або очищений дедлайн завдання.
+
+    AssignmentResponse:
+      type: object
+      required:
+        - assignmentId
+        - courseId
+        - title
+        - status
+        - createdAt
+      properties:
+        assignmentId:
+          type: string
+        courseId:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        fileIds:
+          type: array
+          items:
+            type: string
+        deadlineAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        status:
+          type: string
+          enum:
+            - DRAFT
+            - PUBLISHED
+            - CLOSED
+        createdAt:
+          type: string
+          format: date-time
+
+    CreateSubmissionRequest:
+      type: object
+      required:
+        - studentId
+      properties:
+        studentId:
+          type: string
+          example: student-7
+        textAnswer:
+          type: string
+          example: Виконана робота прикріплена у файлі.
+        fileIds:
+          type: array
+          items:
+            type: string
+
+    SubmissionResponse:
+      type: object
+      required:
+        - submissionId
+        - assignmentId
+        - studentId
+        - submittedAt
+        - status
+      properties:
+        submissionId:
+          type: string
+        assignmentId:
+          type: string
+        studentId:
+          type: string
+        submittedAt:
+          type: string
+          format: date-time
+        deadlineAt:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        isLate:
+          type: boolean
+          description: true, якщо submittedAt пізніше за deadlineAt.
+        status:
+          type: string
+          enum:
+            - SUBMITTED
+            - SUBMITTED_LATE
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: INVALID_DEADLINE
+        message:
+          type: string
+          example: deadlineAt must be a valid future datetime

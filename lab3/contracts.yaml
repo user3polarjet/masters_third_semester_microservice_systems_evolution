@@ -1,0 +1,218 @@
+system: university-learning-platform
+version: "1.0"
+
+selected_change:
+  name: add assignment deadlines
+  description: "Викладач задає дедлайн для завдання, а система визначає, чи робота здана вчасно."
+  type:
+    - business_process
+    - api
+    - data
+    - event
+    - service_interaction
+
+scenarios:
+  - name: submit assignment without deadline
+    type: AS-IS
+    participants:
+      - teacher
+      - student
+      - frontend
+      - assignment-service
+      - file-service
+      - grade-service
+      - notification-service
+    key_entity: Submission
+    summary: "Викладач створює завдання без дедлайну, студент здає роботу, викладач оцінює її."
+
+  - name: submit assignment with deadline
+    type: TO-BE
+    participants:
+      - teacher
+      - student
+      - frontend
+      - assignment-service
+      - file-service
+      - grade-service
+      - notification-service
+      - event-broker
+    key_entity: Submission
+    summary: "Викладач створює завдання з дедлайном, студент здає роботу, система визначає isLate."
+
+apis:
+  - service: assignment-service
+    method: POST
+    path: /courses/{courseId}/assignments
+    purpose: create assignment
+    affected_by_selected_change: true
+    change_reason: "Request and response may include optional deadlineAt."
+    compatibility: "compatible if deadlineAt remains optional"
+
+  - service: assignment-service
+    method: PATCH
+    path: /assignments/{assignmentId}
+    purpose: update assignment or deadline
+    affected_by_selected_change: true
+    change_reason: "Deadline can be updated or cleared."
+    compatibility: "compatible as a new optional capability"
+
+  - service: assignment-service
+    method: POST
+    path: /assignments/{assignmentId}/submissions
+    purpose: submit student work
+    affected_by_selected_change: true
+    change_reason: "Response includes isLate and deadlineAt."
+    compatibility: "compatible if new response fields are optional for clients"
+
+  - service: assignment-service
+    method: GET
+    path: /submissions/{submissionId}
+    purpose: get submission for grading
+    affected_by_selected_change: true
+    change_reason: "Response includes deadlineAt and isLate for grade-service and frontend."
+    compatibility: "compatible if fields are additive"
+
+  - service: grade-service
+    method: POST
+    path: /submissions/{submissionId}/grade
+    purpose: publish grade for submission
+    affected_by_selected_change: false
+    change_reason: "Grade API should not calculate lateness."
+    compatibility: "unchanged"
+
+events:
+  - name: AssignmentCreated
+    version: "1.0"
+    producer: assignment-service
+    consumers:
+      - notification-service
+    affected_by_selected_change: true
+    change_reason: "Payload may include optional deadlineAt."
+    payload_fields:
+      - eventId
+      - assignmentId
+      - courseId
+      - teacherId
+      - title
+      - deadlineAt
+      - occurredAt
+
+  - name: AssignmentDeadlineSet
+    version: "1.0"
+    producer: assignment-service
+    consumers:
+      - notification-service
+    affected_by_selected_change: true
+    change_reason: "New event introduced by selected change."
+    payload_fields:
+      - eventId
+      - assignmentId
+      - courseId
+      - deadlineAt
+      - occurredAt
+
+  - name: AssignmentDeadlineApproaching
+    version: "1.0"
+    producer: assignment-service
+    consumers:
+      - notification-service
+    affected_by_selected_change: true
+    change_reason: "New event used for deadline reminders."
+    payload_fields:
+      - eventId
+      - assignmentId
+      - courseId
+      - deadlineAt
+      - recipientIds
+      - occurredAt
+
+  - name: WorkSubmitted
+    version: "1.0"
+    producer: assignment-service
+    consumers:
+      - notification-service
+      - grade-service
+    affected_by_selected_change: true
+    change_reason: "Payload may include isLate."
+    payload_fields:
+      - eventId
+      - submissionId
+      - assignmentId
+      - courseId
+      - studentId
+      - submittedAt
+      - isLate
+      - occurredAt
+
+  - name: GradePublished
+    version: "1.0"
+    producer: grade-service
+    consumers:
+      - notification-service
+    affected_by_selected_change: false
+    change_reason: "Grade event does not calculate lateness."
+    payload_fields:
+      - eventId
+      - gradeId
+      - submissionId
+      - assignmentId
+      - studentId
+      - score
+      - gradedAt
+
+data_entities:
+  - name: Assignment
+    owner: assignment-service
+    affected_by_selected_change: true
+    changed_fields:
+      - deadlineAt
+
+  - name: Submission
+    owner: assignment-service
+    affected_by_selected_change: true
+    changed_fields:
+      - submittedAt
+      - isLate
+      - status
+
+  - name: Grade
+    owner: grade-service
+    affected_by_selected_change: false
+    changed_fields: []
+
+states:
+  entity: Submission
+  owner: assignment-service
+  values:
+    - NOT_SUBMITTED
+    - SUBMITTED
+    - SUBMITTED_LATE
+    - GRADED
+  affected_by_selected_change: true
+  change_reason: "SUBMITTED_LATE or isLate is introduced after adding deadlines."
+
+risks:
+  - id: R1
+    description: "deadlineAt becomes required and breaks old clients."
+    affected_contracts:
+      - POST /courses/{courseId}/assignments
+    mitigation: "Keep deadlineAt optional in API v1."
+
+  - id: R2
+    description: "Different services calculate lateness differently."
+    affected_contracts:
+      - POST /assignments/{assignmentId}/submissions
+      - WorkSubmitted
+    mitigation: "Only assignment-service calculates isLate."
+
+  - id: R3
+    description: "Consumers fail after WorkSubmitted payload changes."
+    affected_contracts:
+      - WorkSubmitted
+    mitigation: "Add isLate as optional field or version the event."
+
+  - id: R4
+    description: "Notification reminders are duplicated."
+    affected_contracts:
+      - AssignmentDeadlineApproaching
+    mitigation: "Make notification-service idempotent."
