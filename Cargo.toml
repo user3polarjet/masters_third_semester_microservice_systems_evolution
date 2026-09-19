@@ -1,4 +1,0 @@
-[workspace]
-members = [ "lab1"]
-resolver = "2"
-default-run = "lab1"
